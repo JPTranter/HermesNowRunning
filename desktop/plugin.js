@@ -241,19 +241,23 @@ function splitSegments(command) {
 
 function shortenCommand(command) {
   const parts = splitSegments(command)
-  const out = []
+  const segments = []
   for (let idx = 0; idx < parts.length; idx += 2) {
     const segment = parts[idx]
     const sep = parts[idx + 1] ?? ''
-    if (!segment) {
+    if (!segment || /^(unset|export|echo)\b/.test(segment.trim())) {
       continue
     }
-    if (/^(unset|export|echo)\b/.test(segment.trim())) {
-      continue
-    }
-    out.push(segment + sep)
+    segments.push({ segment, sep })
   }
-  const joined = out.join('').replace(/\s*(?:&&|;)\s*$/, '')
+  // A `cd <dir>` that only sets the working directory for a following command is noise in the
+  // chip: drop it when something else remains, show it when it IS the command.
+  const actions = segments.filter(item => !/^cd(\s|$)/.test(item.segment.trim()))
+  const kept = actions.length > 0 ? actions : segments
+  const joined = kept
+    .map((item, idx) => (idx < kept.length - 1 ? item.segment + item.sep : item.segment))
+    .join('')
+    .replace(/\s*(?:&&|;)\s*$/, '')
   return shortenTokens(joined || command)
 }
 

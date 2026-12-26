@@ -146,13 +146,18 @@ check('keeps a quoted semicolon intact', () => {
 })
 
 // ── Label rules ────────────────────────────────────────────────────────────────────────────
-check('terminal drops plumbing and shortens paths', () => {
+check('terminal drops plumbing, cd and shortens paths', () => {
   assert.equal(
     terminal(
       'cd /c/Users/<user>/Projects/apps/LabPanel && unset MSYSTEM && export eidf && c:/Python314/python.exe -m esphome compile LabPanel.yaml'
     ),
-    'cd LabPanel && python.exe -m esphome compile LabPanel.yaml'
+    'python.exe -m esphome compile LabPanel.yaml'
   )
+})
+check('cd is dropped only when another action follows', () => {
+  assert.equal(terminal('cd LabPanel && cd src && pytest -q'), 'pytest -q')
+  assert.equal(terminal('cd /c/Users/<user>/Projects/apps/LabPanel'), 'cd LabPanel')
+  assert.equal(terminal('cd LabPanel && git status --short'), 'git status --short')
 })
 check('patch shows file name only', () => {
   assert.equal(label('patch', { path: 'C:/Users/<user>/Projects/apps/LabPanel/LabPanel.yaml' }), 'LabPanel.yaml')

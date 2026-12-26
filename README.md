@@ -6,7 +6,7 @@ the status bar:
 
 ```
 patch: LabPanel.yaml · 3s
-terminal: cd LabPanel && python.exe -m esphome compile LabPanel.yaml 2>&1 · 12s
+terminal: python.exe -m esphome compile LabPanel.yaml 2>&1 · 12s
 process_manage poll proc_0b38c60d8fb4 · 1s
 screen capture · 2s
 ```
@@ -54,7 +54,7 @@ a per-tool rule written from a day of real tool calls:
 
 | Tool | Chip detail |
 |---|---|
-| `terminal` | The command, with paths cut to file names and `unset` / `export` / `echo` plumbing dropped |
+| `terminal` | The command, with paths cut to file names, `unset` / `export` / `echo` plumbing dropped, and a `cd <dir>` dropped when another command follows it |
 | `patch`, `write` | The file name (`patch: LabPanel.yaml`) |
 | `read` | The file name plus the line range when given (`read: LabPanel.yaml 180–309`) |
 | `execute_code` | The Hermes call inside the snippet (`python: openrouter.ai`) or its first real code line |

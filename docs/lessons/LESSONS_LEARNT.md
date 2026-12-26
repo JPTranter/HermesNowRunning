@@ -69,7 +69,10 @@ row leaves open.
 Real commands from a day of logs (813 tool calls, 245 `terminal`) were dominated by path
 prefixes and `unset`/`export`/`echo ---` plumbing. Cut tokens that contain `/` or `\` to the
 file name, drop `unset`/`export`/`echo` segments, keep the original `;` vs `&&` separators,
-and keep URLs whole. `--flag=path` becomes `--flag=name`.
+and keep URLs whole. `--flag=path` becomes `--flag=name`. A `cd <dir>` that only sets the
+working directory for the next command is not the action: drop it when another segment remains
+(keep it when it is the whole command), so the chip shows the operation actually being executed
+(`python.exe -m esphome compile LabPanel.yaml`, not `cd LabPanel && …`).
 
 ## 10. Keep the timer accurate without re-rendering constantly (verified 2026-12-26)
 
