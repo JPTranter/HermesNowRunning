@@ -105,7 +105,7 @@ for (const [name, command, secret] of leaks) {
 
 // ── Things that must NOT be over-redacted ──────────────────────────────────────────────────
 check('keeps ordinary commands', () => {
-  assert.equal(terminal('ls -la /home/hermes'), 'ls -la hermes')
+  assert.equal(terminal('ls -la /home/<user>'), 'ls -la <user>')
   assert.equal(api.redactSecrets('ssh -p 2222 host uptime'), 'ssh -p 2222 host uptime')
 })
 check('keeps an email address', () => {
@@ -125,16 +125,16 @@ check('keeps a quoted semicolon intact', () => {
 check('terminal drops plumbing and shortens paths', () => {
   assert.equal(
     terminal(
-      'cd /c/Users/jptra/Projects/apps/LabPanel && unset MSYSTEM && export eidf && c:/Python314/python.exe -m esphome compile LabPanel.yaml'
+      'cd /c/Users/<user>/Projects/apps/LabPanel && unset MSYSTEM && export eidf && c:/Python314/python.exe -m esphome compile LabPanel.yaml'
     ),
     'cd LabPanel && python.exe -m esphome compile LabPanel.yaml'
   )
 })
 check('patch shows file name only', () => {
-  assert.equal(label('patch', { path: 'C:/Users/jptra/Projects/apps/LabPanel/LabPanel.yaml' }), 'LabPanel.yaml')
+  assert.equal(label('patch', { path: 'C:/Users/<user>/Projects/apps/LabPanel/LabPanel.yaml' }), 'LabPanel.yaml')
 })
 check('read_file shows file name and range', () => {
-  assert.equal(label('read_file', { path: '/home/hermes/brain/index.md', offset: 180, limit: 130 }), 'index.md 180–309')
+  assert.equal(label('read_file', { path: '~/brain/index.md', offset: 180, limit: 130 }), 'index.md 180–309')
 })
 check('computer_use gets its action and argument', () => {
   assert.equal(label('computer_use', { action: 'key', keys: 'ctrl+t' }), 'key ctrl+t')
