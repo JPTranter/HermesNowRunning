@@ -1,0 +1,11 @@
+name: now-running
+version: "1.0.0"
+description: >-
+  Desktop status-bar chip naming the tool call the focused chat is running, with
+  the essential argument (command with paths cut to file names, patch/read/write
+  file name, search pattern, URL host) and elapsed seconds; tooltip lists all
+  running tools. Desktop-only (desktop/plugin.js inside the plugin SDK surface);
+  no agent tools, hooks, middleware or env vars. Credentials are redacted before
+  display.
+requires_hermes: ">=1.0.0"
+license: MIT

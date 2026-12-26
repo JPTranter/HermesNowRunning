@@ -27,8 +27,12 @@ Copy this folder into the desktop plugin directory of your Hermes home:
 
 ```
 <hermes home>/desktop-plugins/now-running/
-    plugin.js
+    plugin.js        (copy of desktop/plugin.js from this repo)
 ```
+
+Or install the package with Hermes: `hermes plugins install https://github.com/JPTranter/HermesNowRunning`
+(add `--enable` to enable it at once). The package manifest is `plugin.yaml`; the desktop half is
+`desktop/plugin.js`.
 
 `<hermes home>` is `~/.hermes` by default (or `~/.hermes/profiles/<profile>` for a named
 profile). The folder name must be `now-running`, which is the plugin id. No build step and no
@@ -114,7 +118,7 @@ within the status bar; the order is saved by the app.
 
 ## Development
 
-- `node --check plugin.js` for a syntax check.
+- `node --check desktop/plugin.js` for a syntax check.
 - The `previewOf` rules are pure functions; a small Node harness can import the region between
   `const PRIMARY_ARGS` and `function NowRunningChip` and replay real argument objects.
 - Lessons from building it: [docs/lessons/LESSONS_LEARNT.md](docs/lessons/LESSONS_LEARNT.md).

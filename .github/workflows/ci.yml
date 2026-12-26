@@ -33,5 +33,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - name: node --check plugin.js
-        run: node --check plugin.js
+      - name: node --check desktop/plugin.js
+        run: node --check desktop/plugin.js
