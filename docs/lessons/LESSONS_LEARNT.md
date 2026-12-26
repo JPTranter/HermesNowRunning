@@ -82,3 +82,24 @@ disposed with the plugin, so a hot reload cannot leak timers.
 The software-factory privacy stage rejects a tracked file that contains a real user name
 after `/Users/` or `/home/`. Use `<hermes home>`, `~/.hermes` or `<user>` in README and
 comments.
+
+## 12. Tool arguments can carry credentials — redact before anything is stored (verified 2026-12-26)
+
+The chip reads `args`, so a command like `curl -H "Authorization: Bearer …"`,
+`export OPENROUTER_API_KEY=…`, `ssh user:pass@host`, `--password …`, `sshpass -p …` or a pasted
+`ghp_…` token would print a secret. `redactSecrets()` runs on every candidate label and on the
+tooltip's full command **before** clipping or storing. It masks Bearer/Basic values, common
+token prefixes (`sk-`, `ghp_`, `github_pat_`, `xox?-`, `AKIA…`, `AIza…`, `nvapi-`, `hf_`,
+`glpat-`, JWT), `key=value` / `key: value` pairs whose key names a credential, auth headers,
+`user:pass@host`, `sshpass -p`, space-separated credential flags, and any 32+ char opaque token
+with letters and digits. Emails and `ssh -p 2222` survive. Over-redaction is the right trade.
+Also: never use `args_text` (the verbose JSON of all arguments) as a label — it can contain file
+contents — and never read file contents; `write_file` shows only the file name.
+
+## 13. The repo is guarded by the factory gate, a pre-commit hook and CI (verified 2026-12-26)
+
+`gitleaks` scans staged content via `.pre-commit-config.yaml` (8.30.1, the same version CI
+installs), `.github/workflows/ci.yml` scans all history on push, and
+`python tools/factory.py check HermesNowRunning` runs the software-factory gate: secrets,
+generated `.gitleaks.toml`, privacy (personal home path), docs links, lint. `.gitleaks.toml`
+is generated — add no allowlist `extra` for this repo; every tracked file must be scanned.

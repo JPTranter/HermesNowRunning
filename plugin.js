@@ -62,6 +62,46 @@ function oneLine(value) {
     .trim()
 }
 
+
+// ── Secret redaction ────────────────────────────────────────────────────────────────────────
+// The chip shows tool ARGUMENTS (a command, a query), and arguments can carry credentials:
+// `curl -H "Authorization: Bearer …"`, `export OPENROUTER_API_KEY=…`, `--password …`, a token
+// pasted into a command. Redact BEFORE anything is stored or clipped, so neither the chip nor
+// its tooltip can print a secret. Over-redaction is acceptable here; a leak is not.
+const REDACTIONS = [
+  [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/gi, '$1 ***'],
+  [/\b(sk|pk|rk)-(?:or-v1-|ant-|proj-|live-|test-)?[A-Za-z0-9_-]{8,}/g, '***'],
+  [/\b(gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,})/g, '***'],
+  [/\b(xox[abprs]-[A-Za-z0-9-]{8,})/g, '***'],
+  [/\b(AKIA[0-9A-Z]{12,}|ASIA[0-9A-Z]{12,})/g, '***'],
+  [/\b(AIza[0-9A-Za-z_-]{16,}|nvapi-[A-Za-z0-9_-]{10,}|hf_[A-Za-z0-9]{10,}|glpat-[A-Za-z0-9_-]{10,})/g, '***'],
+  [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}/g, '***'],
+  // key=value / key: value where the key names a credential (api_key, token, secret, password …)
+  [
+    /\b([A-Za-z0-9_.-]*(?:api[_-]?key|apikey|access[_-]?key|token|secret|password|passwd|pwd|credential|private[_-]?key)[A-Za-z0-9_.-]*)(\s*[:=]\s*)(["']?)([^\s"'&;|)]{3,})\3/gi,
+    '$1$2$3***$3'
+  ],
+  // Authorization / API-key headers whatever their scheme
+  [/\b(authorization|proxy-authorization|x-api-key|x-auth-token)(["']?\s*[:=]\s*["']?)([^\s"']{3,})/gi, '$1$2***'],
+  // credentials in a URL: https://user:pass@host
+  [/(\/\/[^/\s:@]+):([^/\s@]+)@/g, '$1:***@'],
+  // user:password@host without a scheme (ssh / scp style) and sshpass -p
+  [/([A-Za-z0-9_.-]+):([^\s:@/'"]+)@([A-Za-z0-9._-]+)/g, '$1:***@$3'],
+  [/\b(sshpass\s+-p\s*)(\S+)/g, '$1***'],
+  // space-separated credential flags: `--password hunter2`, `--token abc`
+  [/\b(--?(?:password|passwd|token|secret|api[_-]?key|apikey)(?:\s+|=))([^\s"']+)/gi, '$1***'],
+  // long opaque tokens (>= 32 chars of token alphabet, letters + digits): hashes, base64 keys
+  [/\b(?=[A-Za-z0-9+/=_-]*\d)(?=[A-Za-z0-9+/=_-]*[A-Za-z])[A-Za-z0-9+/=_-]{32,}\b/g, '***']
+]
+
+function redactSecrets(value) {
+  let text = String(value ?? '')
+  for (const [pattern, replacement] of REDACTIONS) {
+    text = text.replace(pattern, replacement)
+  }
+  return text
+}
+
 function clip(text, limit) {
   const s = String(text ?? '')
   return s.length > limit ? `${s.slice(0, limit - 1)}…` : s
@@ -304,13 +344,14 @@ function previewOf(payload) {
       }
     }
   }
-  if (!candidate && typeof payload.args_text === 'string') {
-    candidate = oneLine(payload.args_text)
-  }
+  // Deliberately no `args_text` fallback: in verbose mode it is the raw JSON of every argument,
+  // which can carry file contents and credentials. The gateway `context` preview is already
+  // built through Hermes' own display redaction; an unknown tool without arguments shows its
+  // name only.
   if (candidate && PATH_ONLY_TOOLS.has(name)) {
-    return baseName(candidate)
+    candidate = baseName(candidate)
   }
-  return candidate
+  return redactSecrets(candidate)
 }
 
 function NowRunningChip() {
@@ -380,7 +421,7 @@ export default {
       if (!payload || !payload.tool_id) {
         return
       }
-      const rawCommand = typeof payload.args?.command === 'string' ? oneLine(payload.args.command) : ''
+      const rawCommand = typeof payload.args?.command === 'string' ? redactSecrets(oneLine(payload.args.command)) : ''
       const item = {
         tool_id: payload.tool_id,
         session_id: event.session_id ?? null,

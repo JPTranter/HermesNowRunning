@@ -67,6 +67,33 @@ seconds change. The timer sits in its own right-hand column.
 
 The tooltip lists every running tool with the full untruncated command.
 
+## Secret safety
+
+The chip reads tool **arguments**, and arguments can carry credentials (an `Authorization: Bearer …`
+header, `export OPENROUTER_API_KEY=…`, `--password …`, a token pasted into a command). The plugin
+never prints a raw argument:
+
+- Every label and the tooltip pass through `redactSecrets()` before they are stored or clipped. It
+  masks `Bearer`/`Basic` values, `sk-…`/`ghp_…`/`AKIA…`/JWT-style tokens, `key=value` and
+  `key: value` pairs whose key names a credential, `Authorization`/`x-api-key` headers,
+  `user:password@host`, `sshpass -p`, space-separated credential flags, and any 32+ character
+  opaque token. The masked form is `***`.
+- `args_text` (the verbose full-argument JSON) is never used as a label, and file contents are
+  never read: `write_file` shows only the file name. A tool with unknown arguments shows its name
+  unless the gateway's own redacted `context` preview exists.
+- Over-redaction is deliberate. A short ordinary command can lose a token that looked like a
+  credential; a leak cannot happen through this path.
+
+The repository is guarded in three places so a secret never reaches git history:
+
+| Guard | What it does |
+|---|---|
+| `.pre-commit-config.yaml` | gitleaks 8.30.1 on staged content (plus hygiene hooks); `pip install pre-commit && pre-commit install` |
+| `.github/workflows/ci.yml` | gitleaks over all history on push/PR, and `node --check plugin.js` |
+| `lab/software-factory` gate | `python tools/factory.py check HermesNowRunning` — secrets, generated `.gitleaks.toml`, privacy (no personal home path), docs links |
+
+`.gitleaks.toml` is generated from the software-factory project list; do not edit it by hand.
+
 ## Settings that pair with it
 
 `display.tool_progress: verbose` (`hermes config set display.tool_progress verbose`) makes the
