@@ -1,0 +1,84 @@
+# HermesNowRunning — Lessons Learnt
+
+A Hermes Desktop status-bar plugin. Every reference below is relative to the repo root.
+Entries marked **verified <date>** were confirmed against the running desktop app, its source
+tree at `$HERMES_HOME/hermes-agent`, or the gateway logs on that date.
+
+---
+
+## 1. The desktop plugin root is app-level (verified 2026-12-26)
+
+A standalone desktop plugin is loaded only from `<default hermes home>/desktop-plugins/<id>/plugin.js`
+(`migrateProfileScopedDesktopPlugins` in `apps/desktop/electron/desktop-plugins-root.ts`).
+A copy under `profiles/<name>/desktop-plugins/` is moved into the app root only at the next
+app start — it is not scanned live. Write the plugin into the default home's
+`desktop-plugins/`, whichever profile the focused chat belongs to.
+
+## 2. The app does not put a plugin chip before its own readouts (verified 2026-12-26)
+
+`portal-status-bar.tsx` builds the bar as `CHAT_STATUS_IDS` (workspace, cache hit rate,
+timers, …), then contributed plugin chips, then the version pill. `statusBar.left` and
+`statusBar.right` land in the same contributed list in this shell. "Start of the bar" for a
+plugin means just before the version pill; the user drags the chip to reorder (persisted).
+
+## 3. A chip that changes length moves its neighbours — fix the width (verified 2026-12-26)
+
+A chip whose text updates every second (timer) or per call (command) shifts every status-bar
+item beside it. Give the chip a fixed width, truncate the detail on the left, and keep the
+timer in its own `shrink-0 tabular-nums` column on the right.
+
+## 4. `tool.start` carries `context`, not `preview` (verified 2026-12-26)
+
+`tui_gateway/tool_progress.py::_on_tool_start` sends `tool_id`, `name`, `context`
+(`build_tool_preview(name, args, max_len=80)`), optional `labels`, `args`, and `args_text`
+only in verbose mode. The `preview` field belongs to mirrored subagent rows. Read `context`
+as the fallback, and build the label from `args` where the tool's arguments are known.
+
+## 5. Tool arguments are the honest source for a label (verified 2026-12-26)
+
+- `terminal` → `args.command`; `context` is a summarised shell line ("sleep 22 + 1 command").
+- `patch` / `read_file` / `write_file` → `args.path`; show the file name only.
+- `execute_code` → `args.code`; name the Hermes call it makes (`terminal(command=…)`), else
+  the first line that is not an import, comment or block header.
+- `tool_call` → `args.calls` is a Python-repr string; unwrap the inner tool, its `action` and
+  one key argument.
+- `skill_manage` → `args.operations`; show `<action> <skill>`.
+
+## 6. A turn-scoped filter needs the event's session id (verified 2026-12-26)
+
+Gateway events carry `session_id`; match it against `host.state.focusedSessionId`, which is
+the same runtime id. Do not fall back to "any running tool while busy" — that shows another
+chat's work on a different tab.
+
+## 7. `busyBySession` cleans up tool calls that never complete (verified 2026-12-26)
+
+A tool call rejected before it reaches the executor (for example a bad `program` argument to
+`computer_use`) emits `tool.start` and no `tool.complete`. The chip stayed on that call at
+0 s after the turn. Drop entries whose session is not busy in the interval tick, and return
+nothing when `busyBySession[focused]` is false.
+
+## 8. The "taking longer than usual" row is not the tool (verified 2026-12-26)
+
+`LONG_WAIT_S = 45` in `components/assistant-ui/thread/turn-activity.ts` switches the label to
+`waitingSlowModel`, and the timer counts from turn start. A turn of tool work reads
+15:00 while each model call took 3–16 s. The chip answers the "which tool" question the wait
+row leaves open.
+
+## 9. Shrink shell noise before shrinking the font (verified 2026-12-26)
+
+Real commands from a day of logs (813 tool calls, 245 `terminal`) were dominated by path
+prefixes and `unset`/`export`/`echo ---` plumbing. Cut tokens that contain `/` or `\` to the
+file name, drop `unset`/`export`/`echo` segments, keep the original `;` vs `&&` separators,
+and keep URLs whole. `--flag=path` becomes `--flag=name`.
+
+## 10. Keep the timer accurate without re-rendering constantly (verified 2026-12-26)
+
+Store `startedAt` per tool, tick a plugin-local `$now` atom with `ctx.setInterval(…, 500)`
+only while something runs, and let the chip read both with `useValue`. `ctx.setInterval` is
+disposed with the plugin, so a hot reload cannot leak timers.
+
+## 11. Privacy gate: no personal home path in tracked files (verified 2026-12-26)
+
+The software-factory privacy stage rejects a tracked file that contains a real user name
+after `/Users/` or `/home/`. Use `<hermes home>`, `~/.hermes` or `<user>` in README and
+comments.
