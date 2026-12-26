@@ -61,7 +61,9 @@ const T = {
   aws: 'AKIA' + 'IOSFODNN7' + 'EXAMPLE',
   ai: 'AIzaSyA' + '1234567890' + 'abcdefghijklmnop',
   jwt: 'eyJhbGci' + 'OiJIUzI1NiJ9' + '.eyJzdWIiOiIxMjM0NTY3ODkwIn0' + '.dozjgNryP4J3jVmNHl0w5NXgL0n3I9PlFUP0THsR8U',
-  orKey: 'sk-or-v1-' + '1234567890abcdef' + '1234567890abcdef'
+  orKey: 'sk-or-v1-' + '1234567890abcdef' + '1234567890abcdef',
+  alpha: 'a'.repeat(32),
+  digits: '9'.repeat(40)
 }
 
 // [name, command, secret] — every secret must be absent from both the chip label and redactSecrets.
@@ -92,7 +94,11 @@ const leaks = [
   ['aws access key', `export AWS_ACCESS_KEY_ID=${T.aws} && aws s3 ls`, T.aws],
   ['google api key', `echo api_key="${T.ai}" > .env`, T.ai],
   ['jwt', `curl -H "Authentication: ${T.jwt}" https://x`, T.jwt],
-  ['key=value in export', `export OPENROUTER_API_KEY=${T.orKey} && python run.py`, T.orKey]
+  ['key=value in export', `export OPENROUTER_API_KEY=${T.orKey} && python run.py`, T.orKey],
+  ['Authorization Digest header', `curl -H "Authorization: Digest username=u, response=${T.apiVal}" https://x`, T.apiVal],
+  ['Authorization Bearer short value', 'curl -H "Authorization: Bearer abc" https://x', 'abc'],
+  ['32-char all-letter token', `mytool --param ${T.alpha}`, T.alpha],
+  ['40-digit token', `mytool --id ${T.digits}`, T.digits]
 ]
 
 for (const [name, command, secret] of leaks) {

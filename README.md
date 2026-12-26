@@ -12,7 +12,8 @@ screen capture · 2s
 ```
 
 Nothing renders when the chat is idle, and the chip never shows another chat's work: it
-filters events to the focused session and hides when that session is not busy.
+renders only entries whose `session_id` is the focused chat's runtime session and hides when
+that session is not busy (other chats' `tool.start` events are stored but never rendered).
 
 ## Why
 
@@ -84,7 +85,10 @@ plugin never prints a raw argument:
   values with spaces included); `Authorization` headers of any scheme; `Cookie` / `Set-Cookie`;
   `x-api-key` / `x-auth-token`; `curl -u` / `--user user:pass`; `sshpass -p`; `mysql -p…`;
   `redis-cli -a`; credential flags with a space or `=` (`--password x`, `--password="x y"`);
-  `user:password@host`; and any 32+ character opaque token. The masked form is `***`. Redaction
+  `user:password@host`; and any 32+ character opaque token (letters, digits, any mix). An
+  `Authorization` / `x-api-key` header value is masked to the end of its quoted string, so a
+  multi-part value such as `Digest username=…, response=…` does not leak its second half. The
+  masked form is `***`. Redaction
   runs before clipping, and input beyond 8 KB is cut before any regex runs (nothing past that is
   ever shown).
 - `args_text` (the verbose full-argument JSON) is never used as a label, and file contents are
@@ -122,6 +126,12 @@ within the status bar; the order is saved by the app.
   executor may leave an entry; it disappears at once when the chat stops being busy.
 - The rules are heuristics for the current Hermes tool arguments. A new tool with unfamiliar
   arguments shows the gateway's own 80-character `context` preview instead.
+- The chip is a `statusBar.left` contribution. In the classic shell it sits in the bottom bar
+  just before the version pill; the redesign shell has no status bar, so the same contribution
+  is listed in the rail's System popover (Advanced mode).
+- Entries are removed on `tool.complete`, on `message.complete`, on `sessions.changed`
+  `deleted_ids` / an archived or deleted `session.updated`, and by a 1 s poll that drops any
+  entry whose session is no longer busy.
 
 ## Development
 

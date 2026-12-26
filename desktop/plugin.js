@@ -74,13 +74,13 @@ const MAX_REDACT_CHARS = 8192
 const REDACTIONS = [
   // Authorization-family headers, whatever the scheme (Bearer / Basic / Token / Digest / Bot …)
   [
-    /\b(authorization|proxy-authorization)(["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|(?:(?:bearer|basic|token|digest|bot|negotiate|apikey|ssws|aws4-hmac-sha256)[ \t]+)?[^\s"'&;|)]+)/gi,
+    /\b(authorization|proxy-authorization)(["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\r\n"']+)/gi,
     '$1$2***'
   ],
   // Cookie headers: mask the whole cookie string up to the closing quote or end of line
   [/\b(cookie|set-cookie)(["']?\s*[:=]\s*)[^"'\r\n]+/gi, '$1$2***'],
   // Other auth headers
-  [/\b(x-api-key|x-auth-token)(["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s"'&;|)]+)/gi, '$1$2***'],
+  [/\b(x-api-key|x-auth-token)(["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\r\n"']+)/gi, '$1$2***'],
   // scheme-prefixed tokens anywhere: Bearer/Basic <token>
   [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/gi, '$1 ***'],
   // known key prefixes: sk-…, sk_live_…, pk_test_…, rk_live_…, gh*, xox*, AWS, AIza, nvapi, hf_, glpat
@@ -115,7 +115,7 @@ const REDACTIONS = [
   // user:password@host without a scheme (ssh / scp style)
   [/([A-Za-z0-9_.-]+):([^\s:@/'\"]+)@([A-Za-z0-9._-]+)/g, '$1:***@$3'],
   // long opaque tokens (>= 32 chars of token alphabet, letters + digits): hashes, base64 keys
-  [/\b(?=[A-Za-z0-9+/=_-]*\d)(?=[A-Za-z0-9+/=_-]*[A-Za-z])[A-Za-z0-9+/=_-]{32,}\b/g, '***']
+  [/\b[A-Za-z0-9+/=_-]{32,}\b/g, '***']
 ]
 
 /** Mask credential-shaped text. The input is capped first so a huge heredoc cannot stall the
@@ -546,8 +546,24 @@ export default {
     }
     ctx.onEvent('message.complete', clearSession)
     ctx.onEvent('session.updated', event => {
-      if (event?.payload?.status === 'deleted') {
+      if (event?.payload?.status === 'deleted' || event?.payload?.archived === true) {
         clearSession(event)
+      }
+    })
+    // Delete receipts arrive on `sessions.changed` (payload.changes[].deleted_ids), not session.updated.
+    ctx.onEvent('sessions.changed', event => {
+      const changes = event?.payload?.changes
+      if (!Array.isArray(changes)) {
+        return
+      }
+      const gone = new Set()
+      for (const change of changes) {
+        for (const sid of change?.deleted_ids || []) {
+          gone.add(sid)
+        }
+      }
+      if (gone.size > 0) {
+        $running.set($running.get().filter(x => !gone.has(x.session_id)))
       }
     })
 
