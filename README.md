@@ -65,35 +65,42 @@ a per-tool rule written from a day of real tool calls:
 | `screen` (computer_use) | Action and short argument (`screen key ctrl+t`) |
 | `process`, `recall`, `delegate`, `clarify`, `tool search`, `tool info` | Action, query or short question |
 
-Short labels (`python`, `read`, `write`, `search`, `skill`, `web`, `vision`, `screen`) keep the
+Short labels (`python`, `read`, `write`, `search`, `skill`, `web`, `vision`, `screen`, `cron`, `ask`) keep the
 chip inside its fixed width so the neighbouring status-bar items never move as the text and
 seconds change. The timer sits in its own right-hand column.
 
-The tooltip lists every running tool with the full untruncated command.
+The tooltip lists every running tool with the command up to 300 characters.
 
 ## Secret safety
 
-The chip reads tool **arguments**, and arguments can carry credentials (an `Authorization: Bearer …`
-header, `export OPENROUTER_API_KEY=…`, `--password …`, a token pasted into a command). The plugin
-never prints a raw argument:
+The chip reads tool **arguments**, and arguments can carry credentials (an `Authorization`
+header, `export OPENROUTER_API_KEY=…`, `--password …`, a token pasted into a command). The
+plugin never prints a raw argument:
 
-- Every label and the tooltip pass through `redactSecrets()` before they are stored or clipped. It
-  masks `Bearer`/`Basic` values, `sk-…`/`ghp_…`/`AKIA…`/JWT-style tokens, `key=value` and
-  `key: value` pairs whose key names a credential, `Authorization`/`x-api-key` headers,
-  `user:password@host`, `sshpass -p`, space-separated credential flags, and any 32+ character
-  opaque token. The masked form is `***`.
+- Every label and the tooltip pass through `redactSecrets()` before they are stored or clipped.
+  It masks Bearer/Basic values; `sk-…` / `sk_live_…` / `pk_test_…` / `rk_live_…`;
+  `ghp_…` / `github_pat_…` / `xox…` / `AKIA…` / `ASIA…` / `AIza…` / `nvapi-…` / `hf_…` /
+  `glpat-…` / JWT; `key=value` and `key: value` pairs whose key names a credential (quoted
+  values with spaces included); `Authorization` headers of any scheme; `Cookie` / `Set-Cookie`;
+  `x-api-key` / `x-auth-token`; `curl -u` / `--user user:pass`; `sshpass -p`; `mysql -p…`;
+  `redis-cli -a`; credential flags with a space or `=` (`--password x`, `--password="x y"`);
+  `user:password@host`; and any 32+ character opaque token. The masked form is `***`. Redaction
+  runs before clipping, and input beyond 8 KB is cut before any regex runs (nothing past that is
+  ever shown).
 - `args_text` (the verbose full-argument JSON) is never used as a label, and file contents are
   never read: `write_file` shows only the file name. A tool with unknown arguments shows its name
   unless the gateway's own redacted `context` preview exists.
-- Over-redaction is deliberate. A short ordinary command can lose a token that looked like a
-  credential; a leak cannot happen through this path.
+- Over-redaction is deliberate: a short ordinary command can lose a token that looked like a
+  credential. A very unusual secret shape can still evade the patterns, so the design goal is
+  that ordinary credentials never reach the chip, and `tests/plugin.test.mjs` pins 27 secret
+  shapes plus the no-over-redaction cases.
 
 The repository is guarded in three places so a secret never reaches git history:
 
 | Guard | What it does |
 |---|---|
 | `.pre-commit-config.yaml` | gitleaks 8.30.1 on staged content (plus hygiene hooks); `pip install pre-commit && pre-commit install` |
-| `.github/workflows/ci.yml` | gitleaks over all history on push/PR, and `node --check plugin.js` |
+| `.github/workflows/ci.yml` | gitleaks over all history on push/PR, `node --check desktop/plugin.js`, and the label/redaction tests (`node tests/plugin.test.mjs`) |
 | `lab/software-factory` gate | `python tools/factory.py check HermesNowRunning` — secrets, generated `.gitleaks.toml`, privacy (no personal home path), docs links |
 
 `.gitleaks.toml` is generated from the software-factory project list; do not edit it by hand.
@@ -119,6 +126,7 @@ within the status bar; the order is saved by the app.
 ## Development
 
 - `node --check desktop/plugin.js` for a syntax check.
+- `node tests/plugin.test.mjs` runs the label and redaction regression tests (no dependencies).
 - The `previewOf` rules are pure functions; a small Node harness can import the region between
   `const PRIMARY_ARGS` and `function NowRunningChip` and replay real argument objects.
 - Lessons from building it: [docs/lessons/LESSONS_LEARNT.md](docs/lessons/LESSONS_LEARNT.md).

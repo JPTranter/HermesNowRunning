@@ -35,3 +35,5 @@ jobs:
           node-version: 20
       - name: node --check desktop/plugin.js
         run: node --check desktop/plugin.js
+      - name: label and redaction tests
+        run: node tests/plugin.test.mjs

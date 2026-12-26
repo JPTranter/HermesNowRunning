@@ -4,13 +4,13 @@
  * `terminal: cd LabPanel && python.exe -m esphome compile LabPanel.yaml · 12s`.
  *
  * Project: HermesNowRunning (https://github.com/JPTranter/HermesNowRunning) — MIT licence.
- * Install: copy this folder to <hermes home>/desktop-plugins/now-running/ (default
- * ~/.hermes/desktop-plugins/now-running/); the desktop app loads it on the next scan or on
- * Cmd+K -> Reload desktop plugins. No build step. Imports only @hermes/plugin-sdk and
+ * Install: copy the desktop half to <hermes home>/desktop-plugins/now-running/plugin.js
+ * (default ~/.hermes/desktop-plugins/now-running/); the desktop app loads it on the next scan
+ * or on Cmd+K -> Reload desktop plugins. No build step. Imports only @hermes/plugin-sdk and
  * react/jsx-runtime.
  */
 
-import { atom, cn, host, Tip, usePluginI18n, useValue } from '@hermes/plugin-sdk'
+import { atom, cn, host, Tip, useValue } from '@hermes/plugin-sdk'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
 const ID = 'now-running'
@@ -40,11 +40,13 @@ const SHORT_NAMES = {
   tool_describe: 'tool info',
   delegate_task: 'delegate',
   process_manage: 'process',
-  session_search: 'recall'
+  session_search: 'recall',
+  cronjob_manage: 'cron',
+  clarify: 'ask'
 }
 
 function shortName(name) {
-  return name in SHORT_NAMES ? SHORT_NAMES[name] : name
+  return Object.hasOwn(SHORT_NAMES, name) ? SHORT_NAMES[name] : name
 }
 
 function secondsText(seconds) {
@@ -62,40 +64,65 @@ function oneLine(value) {
     .trim()
 }
 
-
 // ── Secret redaction ────────────────────────────────────────────────────────────────────────
 // The chip shows tool ARGUMENTS (a command, a query), and arguments can carry credentials:
 // `curl -H "Authorization: Bearer …"`, `export OPENROUTER_API_KEY=…`, `--password …`, a token
 // pasted into a command. Redact BEFORE anything is stored or clipped, so neither the chip nor
 // its tooltip can print a secret. Over-redaction is acceptable here; a leak is not.
+const MAX_REDACT_CHARS = 8192
+
 const REDACTIONS = [
+  // Authorization-family headers, whatever the scheme (Bearer / Basic / Token / Digest / Bot …)
+  [
+    /\b(authorization|proxy-authorization)(["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|(?:(?:bearer|basic|token|digest|bot|negotiate|apikey|ssws|aws4-hmac-sha256)[ \t]+)?[^\s"'&;|)]+)/gi,
+    '$1$2***'
+  ],
+  // Cookie headers: mask the whole cookie string up to the closing quote or end of line
+  [/\b(cookie|set-cookie)(["']?\s*[:=]\s*)[^"'\r\n]+/gi, '$1$2***'],
+  // Other auth headers
+  [/\b(x-api-key|x-auth-token)(["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s"'&;|)]+)/gi, '$1$2***'],
+  // scheme-prefixed tokens anywhere: Bearer/Basic <token>
   [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/gi, '$1 ***'],
-  [/\b(sk|pk|rk)-(?:or-v1-|ant-|proj-|live-|test-)?[A-Za-z0-9_-]{8,}/g, '***'],
+  // known key prefixes: sk-…, sk_live_…, pk_test_…, rk_live_…, gh*, xox*, AWS, AIza, nvapi, hf_, glpat
+  [/\b(sk|pk|rk)[-_](?:or-v1-|ant-|proj-|live-|test-)?[A-Za-z0-9_-]{8,}/g, '***'],
   [/\b(gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,})/g, '***'],
   [/\b(xox[abprs]-[A-Za-z0-9-]{8,})/g, '***'],
   [/\b(AKIA[0-9A-Z]{12,}|ASIA[0-9A-Z]{12,})/g, '***'],
   [/\b(AIza[0-9A-Za-z_-]{16,}|nvapi-[A-Za-z0-9_-]{10,}|hf_[A-Za-z0-9]{10,}|glpat-[A-Za-z0-9_-]{10,})/g, '***'],
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}/g, '***'],
-  // key=value / key: value where the key names a credential (api_key, token, secret, password …)
+  // key=value / key: value where the key names a credential; quoted values may contain spaces
   [
-    /\b([A-Za-z0-9_.-]*(?:api[_-]?key|apikey|access[_-]?key|token|secret|password|passwd|pwd|credential|private[_-]?key)[A-Za-z0-9_.-]*)(\s*[:=]\s*)(["']?)([^\s"'&;|)]{3,})\3/gi,
-    '$1$2$3***$3'
+    /\b([A-Za-z0-9_.-]*(?:api[_-]?key|apikey|access[_-]?key|token|secret|password|passwd|pwd|credential|private[_-]?key)[A-Za-z0-9_.-]*)(\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"'&;|)]+)/gi,
+    '$1$2***'
   ],
-  // Authorization / API-key headers whatever their scheme
-  [/\b(authorization|proxy-authorization|x-api-key|x-auth-token)(["']?\s*[:=]\s*["']?)([^\s"']{3,})/gi, '$1$2***'],
+  // credential flags with a space or `=`: `--password x`, `--password="x y"`, `--token x`
+  // (the lookbehind, not \b, because \b cannot match before a leading `-`)
+  [
+    /(?<![A-Za-z0-9_])(--?(?:password|passwd|token|secret|api[_-]?key|apikey)(?:\s+|=))(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"'&;|)]+)/gi,
+    '$1***'
+  ],
+  // sshpass -p value (quoted or bare)
+  [/\b(sshpass\s+-p\s*)(?:"[^"]*"|'[^']*'|\S+)/gi, '$1***'],
+  // curl / wget basic auth: -u user:pass, --user user:pass
+  [/(\b(?:curl|wget)\b[^\n]*?\s(?:-u|--user)\s+)(?:"[^"]*"|'[^']*'|[^\s"']+)/gi, '$1***'],
+  // --user for any other client
+  [/(?<![A-Za-z0-9_])--user(?:\s+|=)(?:"[^"]*"|'[^']*'|[^\s"']+)/gi, '--user ***'],
+  // mysql / mysqldump inline password (-psecret, -p secret) and redis-cli -a secret
+  [/(\b(?:mysql|mysqldump)\b[^\n]*?\s-p\s*)(?:"[^"]*"|'[^']*'|[^\s"']+)/gi, '$1***'],
+  [/(\bredis-cli\b[^\n]*?\s-a\s+)(?:"[^"]*"|'[^']*'|[^\s"']+)/gi, '$1***'],
   // credentials in a URL: https://user:pass@host
   [/(\/\/[^/\s:@]+):([^/\s@]+)@/g, '$1:***@'],
-  // user:password@host without a scheme (ssh / scp style) and sshpass -p
-  [/([A-Za-z0-9_.-]+):([^\s:@/'"]+)@([A-Za-z0-9._-]+)/g, '$1:***@$3'],
-  [/\b(sshpass\s+-p\s*)(\S+)/g, '$1***'],
-  // space-separated credential flags: `--password hunter2`, `--token abc`
-  [/\b(--?(?:password|passwd|token|secret|api[_-]?key|apikey)(?:\s+|=))([^\s"']+)/gi, '$1***'],
+  // user:password@host without a scheme (ssh / scp style)
+  [/([A-Za-z0-9_.-]+):([^\s:@/'\"]+)@([A-Za-z0-9._-]+)/g, '$1:***@$3'],
   // long opaque tokens (>= 32 chars of token alphabet, letters + digits): hashes, base64 keys
   [/\b(?=[A-Za-z0-9+/=_-]*\d)(?=[A-Za-z0-9+/=_-]*[A-Za-z])[A-Za-z0-9+/=_-]{32,}\b/g, '***']
 ]
 
+/** Mask credential-shaped text. The input is capped first so a huge heredoc cannot stall the
+ *  renderer; a secret past the cap is never shown because nothing past the cap is ever shown. */
 function redactSecrets(value) {
-  let text = String(value ?? '')
+  const raw = String(value ?? '')
+  let text = raw.length > MAX_REDACT_CHARS ? `${raw.slice(0, MAX_REDACT_CHARS)}…` : raw
   for (const [pattern, replacement] of REDACTIONS) {
     text = text.replace(pattern, replacement)
   }
@@ -123,6 +150,21 @@ function hostOf(url) {
   }
 }
 
+/** A token is shortened only when it looks like a filesystem path: absolute / home / relative
+ *  marker, a drive letter, or a slash-bearing name with a file extension. `application/json`
+ *  and `origin/main` stay as they are. */
+function looksLikePath(token) {
+  const t = String(token ?? '')
+  if (!t || t.includes('://')) {
+    return false
+  }
+  if (/^([/~.]|[A-Za-z]:[\\/])/.test(t)) {
+    return true
+  }
+  const parts = t.split(/[\\/]+/)
+  return parts.length > 1 && /\.[A-Za-z0-9]{1,8}$/.test(parts[parts.length - 1])
+}
+
 /** Replace every path-like token in a shell command with its file name, and drop the shell
  *  plumbing that hides the real action (`unset …`, `export …`, `echo ---`). So a long
  *  `cd /c/…/LabPanel && unset MSYSTEM… && export eidf && python.exe -m esphome compile …`
@@ -137,15 +179,52 @@ function shortenTokens(command) {
       const eq = token.indexOf('=')
       if (eq > 0 && token.startsWith('-')) {
         const value = token.slice(eq + 1)
-        return value.includes('/') || value.includes('\\') ? `${token.slice(0, eq + 1)}${baseName(value)}` : token
+        return looksLikePath(value.replace(/^["']|["']$/g, '')) ? `${token.slice(0, eq + 1)}${baseName(value)}` : token
       }
-      return token.includes('/') || token.includes('\\') ? baseName(token) : token
+      return looksLikePath(token.replace(/^["']|["']$/g, '')) ? baseName(token) : token
     })
     .join(' ')
 }
 
+/** Split a command at `;` and `&&` outside quotes, keeping the separators as their own parts. */
+function splitSegments(command) {
+  const s = oneLine(command)
+  const parts = []
+  let buf = ''
+  let quote = null
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i]
+    if (quote) {
+      buf += ch
+      if (ch === quote) {
+        quote = null
+      }
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch
+      buf += ch
+      continue
+    }
+    if (ch === ';') {
+      parts.push(buf, ' ; ')
+      buf = ''
+      continue
+    }
+    if (ch === '&' && s[i + 1] === '&') {
+      parts.push(buf, ' && ')
+      buf = ''
+      i += 1
+      continue
+    }
+    buf += ch
+  }
+  parts.push(buf)
+  return parts
+}
+
 function shortenCommand(command) {
-  const parts = oneLine(command).split(/(\s*(?:&&|;)\s*)/)
+  const parts = splitSegments(command)
   const out = []
   for (let idx = 0; idx < parts.length; idx += 2) {
     const segment = parts[idx]
@@ -153,7 +232,7 @@ function shortenCommand(command) {
     if (!segment) {
       continue
     }
-    if (/^(unset|export|echo)\b/.test(segment)) {
+    if (/^(unset|export|echo)\b/.test(segment.trim())) {
       continue
     }
     out.push(segment + sep)
@@ -171,13 +250,14 @@ function firstCodeLine(code) {
     .filter(Boolean)
     .filter(line => !/^(#|from\s|import\s)/.test(line))
   const pick =
-    lines.find(line => !/[\[{:(,]\s*$/.test(line)) || lines.find(line => !/\[\s*$/.test(line)) || lines[0] || ''
+    lines.find(line => !/[[{:(,]\s*$/.test(line)) || lines.find(line => !/\[\s*$/.test(line)) || lines[0] || ''
   return shortenCommand(oneLine(pick))
 }
 
 /** `execute_code` / `browser_exec`: name the Hermes call the code makes (terminal(command=…),
  *  search_files(pattern=…), web_extract(urls=…)), else fall back to its first real line. */
-const CALL_RE = /(terminal|search_files|read_file|write_file|patch|web_extract|web_search|skill_view|skill_manage|vision_analyze)\(([\s\S]{0,400}?)\)/
+const CALL_RE =
+  /(terminal|search_files|read_file|write_file|patch|web_extract|web_search|skill_view|skill_manage|vision_analyze)\(([\s\S]{0,400}?)\)/
 function codeLabel(code) {
   const src = String(code ?? '')
   const call = CALL_RE.exec(src)
@@ -273,16 +353,25 @@ function computerUseLabel(args) {
   return [action, short].filter(Boolean).join(' ')
 }
 
+/** First question text from `clarify`'s questions (JS array or Python-repr string), keeping
+ *  apostrophes inside the string ("What's the target?"). */
+function clarifyLabel(args) {
+  const raw = Array.isArray(args.questions) ? JSON.stringify(args.questions) : String(args.questions ?? '')
+  const m = /["']question["']\s*:\s*(["'])((?:(?!\1)[\s\S])+)\1/.exec(raw)
+  return clip(oneLine(m ? m[2] : raw), 44)
+}
+
 /** Per-tool label rules, written from the argument shapes seen in the 2026-12-26 logs. */
 const RULES = {
   terminal: a => shortenCommand(oneLine(a.command)),
   execute_code: a => codeLabel(a.code),
   browser_exec: a => codeLabel(a.code),
+  computer_use: a => computerUseLabel(a),
   patch: a => baseName(a.path || ''),
   write_file: a => baseName(a.path || ''),
   read_file: a => readRange(a),
   search_files: a => {
-    const pattern = clip(String(a.pattern ?? '').replace(/\\([().|+*?\[\]{}])/g, '$1').replace(/\\b/g, ''), 26)
+    const pattern = clip(String(a.pattern ?? '').replace(/\\([().|+*?[\]{}])/g, '$1').replace(/\\b/g, ''), 26)
     const where = a.path ? baseName(a.path) : ''
     return where ? `${pattern} in ${where}` : pattern
   },
@@ -294,11 +383,7 @@ const RULES = {
   vision_analyze: a => baseName(a.image_url || '') || clip(oneLine(a.question), 40),
   skill_view: a => [a.name, a.file_path ? baseName(a.file_path) : ''].filter(Boolean).join(' '),
   skill_manage: a => skillManageLabel(a),
-  clarify: a => {
-    const raw = Array.isArray(a.questions) ? JSON.stringify(a.questions) : String(a.questions ?? '')
-    const m = /['"]question['"]\s*:\s*['"]([^'"]+)/.exec(raw)
-    return clip(oneLine(m ? m[1] : raw), 44)
-  },
+  clarify: a => clarifyLabel(a),
   delegate_task: a => clip(oneLine(a.goal), 40),
   process_manage: a => [a.action, a.session_id].filter(Boolean).join(' '),
   session_search: a => clip(oneLine(a.query), 40),
@@ -317,7 +402,7 @@ function previewOf(payload) {
   const name = payload.name || ''
   const args = payload.args && typeof payload.args === 'object' ? payload.args : {}
   let candidate = ''
-  const rule = RULES[name]
+  const rule = Object.hasOwn(RULES, name) ? RULES[name] : null
   if (rule) {
     try {
       candidate = oneLine(rule(args) || '')
@@ -355,7 +440,6 @@ function previewOf(payload) {
 }
 
 function NowRunningChip() {
-  const t = usePluginI18n(ID)
   const running = useValue($running)
   const now = useValue($now)
   const focused = useValue(host.state.focusedSessionId)
@@ -387,22 +471,30 @@ function NowRunningChip() {
     return p ? `${item.name}: ${p}` : item.name
   })
 
-  // Fixed-width chip: the detail truncates on the left, the timer keeps its own column on the
-  // right, so the status-bar items beside it never move as the text and seconds change.
+  // Fixed-width chip: the detail truncates on the right (CSS truncate), the timer keeps its own
+  // column on the right, so the status-bar items beside it never move as the text and seconds
+  // change. aria-live sits on the tool-name/detail span only; the ticking timer is aria-hidden
+  // so a screen reader announces a new tool, not every second.
   return jsx(Tip, {
     label: jsx('span', { className: 'block max-w-96 whitespace-pre-wrap break-all', children: tipLines.join('\n') }),
     children: jsxs('span', {
       'data-testid': 'now-running-chip',
-      'data-slot': 'now-running-chip',
-      role: 'status',
-      'aria-live': 'polite',
       className: cn(
         'inline-flex h-full w-72 items-center justify-start gap-1 px-1.5',
         'text-[0.6875rem] text-(--ui-accent)'
       ),
       children: [
-        jsx('span', { className: 'min-w-0 flex-1 truncate', children: body }),
-        jsx('span', { className: 'shrink-0 tabular-nums', children: `· ${secondsText(elapsed)}` })
+        jsx('span', {
+          role: 'status',
+          'aria-live': 'polite',
+          className: 'min-w-0 flex-1 truncate',
+          children: body
+        }),
+        jsx('span', {
+          'aria-hidden': 'true',
+          className: 'shrink-0 tabular-nums',
+          children: `· ${secondsText(elapsed)}`
+        })
       ]
     })
   })
@@ -412,16 +504,13 @@ export default {
   id: ID,
   name: 'Now Running',
   register(ctx) {
-    ctx.i18n.register({
-      en: { idle: 'idle' }
-    })
-
     ctx.onEvent('tool.start', event => {
       const payload = event?.payload
       if (!payload || !payload.tool_id) {
         return
       }
-      const rawCommand = typeof payload.args?.command === 'string' ? redactSecrets(oneLine(payload.args.command)) : ''
+      const rawCommand =
+        typeof payload.args?.command === 'string' ? clip(redactSecrets(oneLine(payload.args.command)), 500) : ''
       const item = {
         tool_id: payload.tool_id,
         session_id: event.session_id ?? null,
@@ -431,7 +520,10 @@ export default {
         startedAt: Date.now()
       }
       $now.set(Date.now())
-      $running.set([...$running.get().filter(x => x.tool_id !== item.tool_id), item])
+      $running.set([
+        ...$running.get().filter(x => !(x.tool_id === item.tool_id && x.session_id === item.session_id)),
+        item
+      ])
     })
 
     ctx.onEvent('tool.complete', event => {
@@ -439,13 +531,18 @@ export default {
       if (!toolId) {
         return
       }
-      $running.set($running.get().filter(x => x.tool_id !== toolId))
+      const sid = event.session_id ?? null
+      $running.set($running.get().filter(x => !(x.tool_id === toolId && x.session_id === sid)))
     })
 
-    // Turn over (or session removed): drop anything still marked running for that chat.
+    // Turn over (or session removed): drop anything still marked running for that chat only.
+    // An event without a session id identifies nothing, so it clears nothing.
     const clearSession = event => {
-      const sid = event?.session_id ?? null
-      $running.set(sid ? $running.get().filter(x => x.session_id !== sid) : [])
+      const sid = event?.session_id
+      if (!sid) {
+        return
+      }
+      $running.set($running.get().filter(x => x.session_id !== sid))
     }
     ctx.onEvent('message.complete', clearSession)
     ctx.onEvent('session.updated', event => {
@@ -467,7 +564,7 @@ export default {
       if (alive.length > 0) {
         $now.set(Date.now())
       }
-    }, 500)
+    }, 1000)
 
     ctx.register({
       id: 'chip',

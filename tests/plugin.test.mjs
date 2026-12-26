@@ -1,0 +1,171 @@
+/**
+ * Regression tests for the pure helpers in desktop/plugin.js (label rules and secret redaction).
+ * Run: node tests/plugin.test.mjs
+ *
+ * The desktop plugin imports @hermes/plugin-sdk and react/jsx-runtime, which do not resolve in
+ * plain Node, so this pulls the pure-function region out of the file (everything between
+ * `const PRIMARY_ARGS` and `function NowRunningChip`) and evaluates it. No dependencies.
+ *
+ * Test secrets are assembled from fragments so the repository's own gitleaks scan never sees a
+ * credential-shaped literal in this file.
+ */
+
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { dirname, join } from 'node:path'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const source = readFileSync(join(here, '..', 'desktop', 'plugin.js'), 'utf8')
+const from = source.indexOf('const PRIMARY_ARGS')
+const to = source.indexOf('function NowRunningChip')
+assert.ok(from > 0 && to > from, 'could not locate the pure-function region in desktop/plugin.js')
+const region = source.slice(from, to)
+const api = new Function(`${region}; return { previewOf, redactSecrets, shortName, shortenCommand, shortenTokens }`)()
+
+let passed = 0
+let failed = 0
+function check(name, fn) {
+  try {
+    fn()
+    passed += 1
+    console.log(`ok   ${name}`)
+  } catch (error) {
+    failed += 1
+    console.log(`FAIL ${name}\n     ${String(error.message).split('\n')[0]}`)
+  }
+}
+
+const label = (name, args) => api.previewOf({ name, args })
+const terminal = command => label('terminal', { command })
+
+// Fake credentials for the tests, built from parts so no credential-shaped literal is committed.
+const T = {
+  pass: 'hunter' + '2secret',
+  passSpace: 'hunter' + ' two',
+  token: 'abcd1234' + 'efgh5678',
+  assignSpace: 'my secret' + ' phrase',
+  apiVal: 'mysecret' + 'value123',
+  tokScheme: 'tok_abcd' + 'ef123456',
+  bearer: 'abc123de' + 'f456ghi789',
+  cookie: 'sessionid=abc1' + '23def456; other=zzz9' + '99',
+  apiKey: '9f8e7d6c' + '5b4a3210',
+  curlUser: 'admin:super' + 'secret99',
+  mysqlPw: 'mysecret' + 'pass',
+  redisPw: 'redissecret' + '123',
+  sshpass: 's3cr3t' + 'pw',
+  sshUser: 'user:super' + 'secret@host.example.com',
+  urlPass: 'tokuser:' + 'ghp_ABCDEF' + 'GHIJKLMN123456@github.com/x/y.git',
+  stripe: 'sk_live_' + '51Habcdef' + '1234567890',
+  gh: 'ghp_ABCD' + 'EFGHIJKLMNOPQRSTUVWX' + '1234567890',
+  aws: 'AKIA' + 'IOSFODNN7' + 'EXAMPLE',
+  ai: 'AIzaSyA' + '1234567890' + 'abcdefghijklmnop',
+  jwt: 'eyJhbGci' + 'OiJIUzI1NiJ9' + '.eyJzdWIiOiIxMjM0NTY3ODkwIn0' + '.dozjgNryP4J3jVmNHl0w5NXgL0n3I9PlFUP0THsR8U',
+  orKey: 'sk-or-v1-' + '1234567890abcdef' + '1234567890abcdef'
+}
+
+// [name, command, secret] — every secret must be absent from both the chip label and redactSecrets.
+const leaks = [
+  ['flag with space', `curl --password ${T.pass} https://api.example.com`, T.pass],
+  ['flag with equals', `curl --password=${T.pass} https://api.example.com`, T.pass],
+  ['flag quoted double', `curl --password "${T.passSpace}" https://api.example.com`, T.passSpace],
+  ['flag quoted single', `curl --password '${T.passSpace}' https://api.example.com`, T.passSpace],
+  ['token flag', `mytool --token ${T.token}`, T.token],
+  ['quoted assignment with spaces', `PASSWORD="${T.assignSpace}" ./run.sh`, T.assignSpace],
+  ['quoted assignment single', `DB_PASSWORD='${T.assignSpace}' ./run.sh`, T.assignSpace],
+  ['key: value', `api_key: ${T.apiVal}`, T.apiVal],
+  ['Authorization Token scheme', `curl -H "Authorization: Token ${T.tokScheme}" https://x`, T.tokScheme],
+  ['Authorization Bearer', `curl -H "Authorization: Bearer ${T.bearer}" https://x`, T.bearer],
+  ['Cookie header', `curl -H "Cookie: ${T.cookie}" https://x`, 'abc123def456'],
+  ['x-api-key header', `curl -H "x-api-key: ${T.apiKey}" https://x`, T.apiKey],
+  ['curl -u user:pass', `curl -u ${T.curlUser} https://x`, 'supersecret99'],
+  ['curl --user user:pass', `curl --user ${T.curlUser} https://x`, 'supersecret99'],
+  ['mysql -psecret', `mysql -uroot -p${T.mysqlPw} db`, T.mysqlPw],
+  ['mysql --password quoted', `mysql --password "${T.passSpace}" -u root`, T.passSpace],
+  ['redis-cli -a', `redis-cli -a ${T.redisPw} ping`, T.redisPw],
+  ['sshpass quoted', `sshpass -p "${T.passSpace}" ssh host uptime`, T.passSpace],
+  ['sshpass bare', `sshpass -p ${T.sshpass} ssh host uptime`, T.sshpass],
+  ['ssh user:pass@host', `ssh ${T.sshUser} uptime`, 'supersecret'],
+  ['url credentials', `git clone https://${T.urlPass}.git`, T.gh],
+  ['stripe live key', `mycli --key ${T.stripe}`, T.stripe],
+  ['github token', `gh auth login --with-token ${T.gh}`, T.gh],
+  ['aws access key', `export AWS_ACCESS_KEY_ID=${T.aws} && aws s3 ls`, T.aws],
+  ['google api key', `echo api_key="${T.ai}" > .env`, T.ai],
+  ['jwt', `curl -H "Authentication: ${T.jwt}" https://x`, T.jwt],
+  ['key=value in export', `export OPENROUTER_API_KEY=${T.orKey} && python run.py`, T.orKey]
+]
+
+for (const [name, command, secret] of leaks) {
+  check(`redact: ${name}`, () => {
+    const out = terminal(command)
+    assert.ok(!out.includes(secret), `SECRET LEAKED in label: ${out}`)
+    assert.ok(!api.redactSecrets(command).includes(secret), 'SECRET LEAKED in redactSecrets')
+  })
+}
+
+// ── Things that must NOT be over-redacted ──────────────────────────────────────────────────
+check('keeps ordinary commands', () => {
+  assert.equal(terminal('ls -la /home/hermes'), 'ls -la hermes')
+  assert.equal(api.redactSecrets('ssh -p 2222 host uptime'), 'ssh -p 2222 host uptime')
+})
+check('keeps an email address', () => {
+  assert.equal(api.redactSecrets('mail me@example.com -s "hi"'), 'mail me@example.com -s "hi"')
+})
+check('keeps non-path slashes', () => {
+  assert.equal(api.previewOf({ name: 'terminal', args: { command: 'git push origin/main' } }), 'git push origin/main')
+  const out = api.previewOf({ name: 'terminal', args: { command: 'curl -H "Accept: application/json" https://x' } })
+  assert.ok(out.includes('application/json'), out)
+})
+check('keeps a quoted semicolon intact', () => {
+  const out = terminal('python -c "import time; time.sleep(1)"')
+  assert.ok(out.includes('import time; time.sleep(1)'), out)
+})
+
+// ── Label rules ────────────────────────────────────────────────────────────────────────────
+check('terminal drops plumbing and shortens paths', () => {
+  assert.equal(
+    terminal(
+      'cd /c/Users/jptra/Projects/apps/LabPanel && unset MSYSTEM && export eidf && c:/Python314/python.exe -m esphome compile LabPanel.yaml'
+    ),
+    'cd LabPanel && python.exe -m esphome compile LabPanel.yaml'
+  )
+})
+check('patch shows file name only', () => {
+  assert.equal(label('patch', { path: 'C:/Users/jptra/Projects/apps/LabPanel/LabPanel.yaml' }), 'LabPanel.yaml')
+})
+check('read_file shows file name and range', () => {
+  assert.equal(label('read_file', { path: '/home/hermes/brain/index.md', offset: 180, limit: 130 }), 'index.md 180–309')
+})
+check('computer_use gets its action and argument', () => {
+  assert.equal(label('computer_use', { action: 'key', keys: 'ctrl+t' }), 'key ctrl+t')
+})
+check('computer_use program shows first code line', () => {
+  assert.equal(
+    label('computer_use', { action: 'program', code: 'bind(19404, 460674); shot();' }),
+    'program bind 19404, 460674 shot'
+  )
+})
+check('clarify keeps an apostrophe', () => {
+  assert.equal(
+    label('clarify', { questions: "[{'question': \"What's the target?\", 'choices': ['a']}]" }),
+    "What's the target?"
+  )
+})
+check('unknown tool gets no label for a prototype name', () => {
+  assert.equal(api.shortName('constructor'), 'constructor')
+  assert.equal(api.shortName('toString'), 'toString')
+  assert.equal(api.previewOf({ name: 'constructor', args: {} }), '')
+})
+check('short names', () => {
+  assert.equal(api.shortName('execute_code'), 'python')
+  assert.equal(api.shortName('cronjob_manage'), 'cron')
+  assert.equal(api.shortName('clarify'), 'ask')
+})
+check('huge command input is capped before redaction', () => {
+  const big = `echo ${'a'.repeat(50000)} password=${T.pass}`
+  const out = api.redactSecrets(big)
+  assert.ok(out.length < 8300, `redacted length ${out.length}`)
+})
+
+console.log(`\n${passed} passed, ${failed} failed`)
+process.exit(failed === 0 ? 0 : 1)
