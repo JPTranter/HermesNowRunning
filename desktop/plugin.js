@@ -523,6 +523,8 @@ function NowRunningChip() {
 export default {
   id: ID,
   name: 'Now Running',
+  description:
+    'Status-bar chip naming the tool call the focused chat is running, with the key argument and elapsed time.',
   register(ctx) {
     ctx.onEvent('tool.start', event => {
       const payload = event?.payload

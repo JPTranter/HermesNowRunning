@@ -1,5 +1,7 @@
 # HermesNowRunning
 
+![Now Running — terminal prompt and timer icon beside a status-bar pill](assets/banner.jpg)
+
 A Hermes Desktop status-bar chip that names the tool call the focused chat is running, with
 only the detail that matters. While a turn makes tool calls you see one line at the start of
 the status bar:

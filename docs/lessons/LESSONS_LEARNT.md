@@ -106,3 +106,19 @@ installs), `.github/workflows/ci.yml` scans all history on push, and
 `python tools/factory.py check HermesNowRunning` runs the software-factory gate: secrets,
 generated `.gitleaks.toml`, privacy (personal home path), docs links, lint. `.gitleaks.toml`
 is generated — add no allowlist `extra` for this repo; every tracked file must be scanned.
+
+## 14. The plugin selector reads `description` from the export, and has no icon field (verified 2026-12-26)
+
+- Capabilities ▸ Plugins (Hermes Market → Plugins) builds a row from `HermesPlugin` fields:
+  `name` and `description` of the module's default export (`plugins-store.ts` → `PluginRecord`,
+  joined in `plugin-packages.ts`). `plugin.yaml` feeds the agent-side row only; a desktop-only
+  plugin with no `description:` in its export shows a blank line. Add the one-liner there.
+- `PluginRecord` / `PluginPackage` carry no icon or image, and no UI slot renders one, so an
+  icon cannot appear in the selector itself. The graphic slots are:
+  - catalog entry `image:` — an https image on a GitHub host, **2:1** (e.g. 1200x600), pinned to
+    the entry's commit (`raw.githubusercontent.com/<owner>/<repo>/<sha>/...`), shown on the
+    Marketplace card;
+  - catalog `screenshots:` (up to 6 https images) and the README images resolved at the pin.
+- NB3 (`google/gemini-nano-banana-3` via `https://openrouter.ai/api/v1/images`) accepts
+  aspect ratios 1:1, 16:9, 21:9, 4:1, 8:1 … but not 2:1; a 16:9 banner is the closest wide render.
+  A square 1:1 render makes a good README/app icon. Save the raw reply as the asset (no post-edit).
