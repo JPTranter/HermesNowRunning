@@ -85,10 +85,13 @@ plugin never prints a raw argument:
   values with spaces included); `Authorization` headers of any scheme; `Cookie` / `Set-Cookie`;
   `x-api-key` / `x-auth-token`; `curl -u` / `--user user:pass`; `sshpass -p`; `mysql -p…`;
   `redis-cli -a`; credential flags with a space or `=` (`--password x`, `--password="x y"`);
-  `user:password@host`; and any 32+ character opaque token (letters, digits, any mix). An
-  `Authorization` / `x-api-key` header value is masked to the end of its quoted string, so a
-  multi-part value such as `Digest username=…, response=…` does not leak its second half. The
-  masked form is `***`. Redaction
+  `user:password@host`; and any 32+ character opaque token (letters, digits, any mix — this
+  includes 40-character git SHAs). `Authorization` / `Proxy-Authorization` / `Cookie` /
+  `Set-Cookie` / `x-api-key` headers are masked as a whole header, in all three shell forms
+  (`-H 'Authorization: …'`, `-H "Authorization: …"` with `\"` escapes, and a bare or JSON-keyed
+  header), so a quoted multi-part value such as `Digest username="u", response="…"` or
+  `Token "…"` cannot leak and a following `-H 'Accept: …'` is not eaten. The masked form is
+  `***`. Redaction
   runs before clipping, and input beyond 8 KB is cut before any regex runs (nothing past that is
   ever shown).
 - `args_text` (the verbose full-argument JSON) is never used as a label, and file contents are
@@ -96,7 +99,7 @@ plugin never prints a raw argument:
   unless the gateway's own redacted `context` preview exists.
 - Over-redaction is deliberate: a short ordinary command can lose a token that looked like a
   credential. A very unusual secret shape can still evade the patterns, so the design goal is
-  that ordinary credentials never reach the chip, and `tests/plugin.test.mjs` pins 27 secret
+  that ordinary credentials never reach the chip, and `tests/plugin.test.mjs` pins 40 secret
   shapes plus the no-over-redaction cases.
 
 The repository is guarded in three places so a secret never reaches git history:

@@ -98,7 +98,16 @@ const leaks = [
   ['Authorization Digest header', `curl -H "Authorization: Digest username=u, response=${T.apiVal}" https://x`, T.apiVal],
   ['Authorization Bearer short value', 'curl -H "Authorization: Bearer abc" https://x', 'abc'],
   ['32-char all-letter token', `mytool --param ${T.alpha}`, T.alpha],
-  ['40-digit token', `mytool --id ${T.digits}`, T.digits]
+  ['40-digit token', `mytool --id ${T.digits}`, T.digits],
+  ['Authorization quoted Digest params', `curl -H 'Authorization: Digest username="u", response="${T.apiVal}"' https://x`, T.apiVal],
+  ['Authorization quoted Token', `curl -H 'Authorization: Token "${T.assignSpace}"' https://x`, T.assignSpace],
+  ['Authorization quoted Basic', `curl -H 'Authorization: Basic "${T.apiVal}"' https://x`, T.apiVal],
+  ['Authorization quoted Bearer', `curl -H 'Authorization: Bearer "${T.assignSpace}"' https://x`, T.assignSpace],
+  ['Authorization escaped quotes in double-quoted shell', `curl -H "Authorization: Digest username=\\"u\\", response=\\"${T.apiVal}\\"" https://x`, T.apiVal],
+  ['Cookie quoted value', `curl -H 'Cookie: "${T.apiVal}"' https://x`, T.apiVal],
+  ['Cookie in JSON', `{"Cookie": "session=${T.apiVal}"}`, T.apiVal],
+  ['sshpass escaped quote', `sshpass -p "my \\"${T.apiVal}\\" pass" ssh host`, T.apiVal],
+  ['curl -u without a space', `curl -uadmin:${T.curlUser.split(':')[1]} https://x`, 'supersecret99']
 ]
 
 for (const [name, command, secret] of leaks) {
@@ -108,6 +117,15 @@ for (const [name, command, secret] of leaks) {
     assert.ok(!api.redactSecrets(command).includes(secret), 'SECRET LEAKED in redactSecrets')
   })
 }
+
+check('masking stops at the header closing quote', () => {
+  const single = terminal(`curl -H 'Authorization: Bearer ${T.bearer}' -H 'Accept: application/json' https://x`)
+  assert.ok(single.includes('Accept: application/json'), single)
+  assert.ok(!single.includes(T.bearer), single)
+  const double = terminal(`curl -H "Authorization: Bearer ${T.bearer}" -H "Accept: application/json" https://x`)
+  assert.ok(double.includes('Accept: application/json'), double)
+  assert.ok(!double.includes(T.bearer), double)
+})
 
 // ── Things that must NOT be over-redacted ──────────────────────────────────────────────────
 check('keeps ordinary commands', () => {

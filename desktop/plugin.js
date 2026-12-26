@@ -72,17 +72,29 @@ function oneLine(value) {
 const MAX_REDACT_CHARS = 8192
 
 const REDACTIONS = [
-  // Authorization-family headers, whatever the scheme (Bearer / Basic / Token / Digest / Bot …)
+  // Header values whose text can itself contain quotes (RFC 7616 Digest params, `Token "x y"`), in
+  // three shell forms: single-quoted string, double-quoted string (escaped quotes allowed), bare
+  // or JSON-keyed. Each form stops at THAT quote, so a following header or URL is not eaten.
+  [/'(authorization|proxy-authorization)(\s*[:=]\s*)[^']*'/gi, "'$1$2***'"],
+  [/"(authorization|proxy-authorization)(\s*[:=]\s*)(?:\\.|[^"\\])*"/gi, '"$1$2***"'],
   [
-    /\b(authorization|proxy-authorization)(["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\r\n"']+)/gi,
+    /\b(authorization|proxy-authorization)(["']?\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\r\n"']+)/gi,
     '$1$2***'
   ],
-  // Cookie headers: mask the whole cookie string up to the closing quote or end of line
-  [/\b(cookie|set-cookie)(["']?\s*[:=]\s*)[^"'\r\n]+/gi, '$1$2***'],
-  // Other auth headers
-  [/\b(x-api-key|x-auth-token)(["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\r\n"']+)/gi, '$1$2***'],
+  // Cookie headers: the whole cookie string, same three forms
+  [/'(cookie|set-cookie)(\s*[:=]\s*)[^']*'/gi, "'$1$2***'"],
+  [/"(cookie|set-cookie)(\s*[:=]\s*)(?:\\.|[^"\\])*"/gi, '"$1$2***"'],
+  [
+    /\b(cookie|set-cookie)(["']?\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\r\n"']+)/gi,
+    '$1$2***'
+  ],
+  // Other auth headers (a single token value, quoted or bare)
+  [
+    /\b(x-api-key|x-auth-token)(["']?\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\r\n"']+)/gi,
+    '$1$2***'
+  ],
   // scheme-prefixed tokens anywhere: Bearer/Basic <token>
-  [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/gi, '$1 ***'],
+  [/\b(Bearer|Basic)\s+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[A-Za-z0-9._~+/=-]{6,})/gi, '$1 ***'],
   // known key prefixes: sk-…, sk_live_…, pk_test_…, rk_live_…, gh*, xox*, AWS, AIza, nvapi, hf_, glpat
   [/\b(sk|pk|rk)[-_](?:or-v1-|ant-|proj-|live-|test-)?[A-Za-z0-9_-]{8,}/g, '***'],
   [/\b(gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,})/g, '***'],
@@ -102,19 +114,23 @@ const REDACTIONS = [
     '$1***'
   ],
   // sshpass -p value (quoted or bare)
-  [/\b(sshpass\s+-p\s*)(?:"[^"]*"|'[^']*'|\S+)/gi, '$1***'],
-  // curl / wget basic auth: -u user:pass, --user user:pass
-  [/(\b(?:curl|wget)\b[^\n]*?\s(?:-u|--user)\s+)(?:"[^"]*"|'[^']*'|[^\s"']+)/gi, '$1***'],
+  [/\b(sshpass\s+-p\s*)(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\S+)/gi, '$1***'],
+  // curl / wget basic auth: -u user:pass, -uuser:pass, --user user:pass
+  [
+    /(\b(?:curl|wget)\b[^\n]*?\s(?:-u|--user)(?:\s+|=)?)(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"']+)/gi,
+    '$1***'
+  ],
   // --user for any other client
-  [/(?<![A-Za-z0-9_])--user(?:\s+|=)(?:"[^"]*"|'[^']*'|[^\s"']+)/gi, '--user ***'],
+  [/(?<![A-Za-z0-9_])--user(?:\s+|=)(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"']+)/gi, '--user ***'],
   // mysql / mysqldump inline password (-psecret, -p secret) and redis-cli -a secret
-  [/(\b(?:mysql|mysqldump)\b[^\n]*?\s-p\s*)(?:"[^"]*"|'[^']*'|[^\s"']+)/gi, '$1***'],
-  [/(\bredis-cli\b[^\n]*?\s-a\s+)(?:"[^"]*"|'[^']*'|[^\s"']+)/gi, '$1***'],
+  [/(\b(?:mysql|mysqldump)\b[^\n]*?\s-p\s*)(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"']+)/gi, '$1***'],
+  [/(\bredis-cli\b[^\n]*?\s-a\s+)(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"']+)/gi, '$1***'],
   // credentials in a URL: https://user:pass@host
   [/(\/\/[^/\s:@]+):([^/\s@]+)@/g, '$1:***@'],
   // user:password@host without a scheme (ssh / scp style)
   [/([A-Za-z0-9_.-]+):([^\s:@/'\"]+)@([A-Za-z0-9._-]+)/g, '$1:***@$3'],
-  // long opaque tokens (>= 32 chars of token alphabet, letters + digits): hashes, base64 keys
+  // long opaque tokens: any 32+ run of the token alphabet (keys, hashes, and 40-char git SHAs —
+  // deliberate over-redaction, see README)
   [/\b[A-Za-z0-9+/=_-]{32,}\b/g, '***']
 ]
 
