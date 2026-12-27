@@ -1,5 +1,5 @@
 name: now-running
-version: "1.1.1"
+version: "1.1.2"
 description: >-
   Desktop status-bar chip naming the tool call the focused chat is running, with
   the essential argument (command with paths cut to file names, patch/read/write

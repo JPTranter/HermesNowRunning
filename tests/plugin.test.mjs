@@ -21,7 +21,7 @@ const from = source.indexOf('const PRIMARY_ARGS')
 const to = source.indexOf('function NowRunningChip')
 assert.ok(from > 0 && to > from, 'could not locate the pure-function region in desktop/plugin.js')
 const region = source.slice(from, to)
-const api = new Function(`${region}; return { previewOf, redactSecrets, shortName, shortenCommand, shortenTokens }`)()
+const api = new Function(`${region}; return { previewOf, redactSecrets, shortName, shortenCommand, shortenTokens, secondsText }`)()
 
 let passed = 0
 let failed = 0
@@ -107,7 +107,16 @@ const leaks = [
   ['Cookie quoted value', `curl -H 'Cookie: "${T.apiVal}"' https://x`, T.apiVal],
   ['Cookie in JSON', `{"Cookie": "session=${T.apiVal}"}`, T.apiVal],
   ['sshpass escaped quote', `sshpass -p "my \\"${T.apiVal}\\" pass" ssh host`, T.apiVal],
-  ['curl -u without a space', `curl -uadmin:${T.curlUser.split(':')[1]} https://x`, 'supersecret99']
+  ['curl -u without a space', `curl -uadmin:${T.curlUser.split(':')[1]} https://x`, 'supersecret99'],
+  ['bare Authorization Digest params', `curl -H Authorization: Digest username="u", response="${T.apiVal}" https://x`, T.apiVal],
+  ['bare Authorization Token quoted', `Authorization: Token "${T.assignSpace}"`, T.assignSpace],
+  ['bare Authorization Basic quoted', `Authorization: Basic "${T.apiVal}"`, T.apiVal],
+  ['bare Authorization Bearer quoted', `Authorization: Bearer "${T.assignSpace}"`, T.assignSpace],
+  ['bare Proxy-Authorization Digest params', `Proxy-Authorization: Digest username="u", response="${T.apiVal}"`, T.apiVal],
+  ['bare Cookie quoted value', `Cookie: session="${T.apiVal}"; other=xyz`, T.apiVal],
+  ['bare Set-Cookie quoted value', `Set-Cookie: session="${T.apiVal}"; HttpOnly`, T.apiVal],
+  ['bare x-api-key quoted value', `x-api-key: "${T.assignSpace}"`, T.assignSpace],
+  ['bare x-auth-token quoted value', `x-auth-token: "${T.apiVal}"`, T.apiVal]
 ]
 
 for (const [name, command, secret] of leaks) {
@@ -125,6 +134,41 @@ check('masking stops at the header closing quote', () => {
   const double = terminal(`curl -H "Authorization: Bearer ${T.bearer}" -H "Accept: application/json" https://x`)
   assert.ok(double.includes('Accept: application/json'), double)
   assert.ok(!double.includes(T.bearer), double)
+})
+
+// A bare (unquoted) header value may hold quoted segments (Digest params, Token "…"). The mask
+// must run to the end of the header — the next -H / --header or the end of the line — not stop
+// at the first inner quote, and must leave the following header alone.
+check('bare header masks quoted segments to the header boundary', () => {
+  const next = api.redactSecrets(`curl -H Authorization: Digest username="u", response="${T.apiVal}" -H Accept: application/json https://x`)
+  assert.ok(!next.includes(T.apiVal), next)
+  assert.ok(next.includes('-H Accept: application/json'), next)
+  const eol = api.redactSecrets(`curl -H Authorization: Token "${T.assignSpace}" https://x`)
+  assert.ok(!eol.includes(T.assignSpace), eol)
+  assert.ok(eol.startsWith('curl -H Authorization: ***'), eol)
+  const cookie = api.redactSecrets(`curl -H Cookie: session="${T.apiVal}"; other=xyz -H Accept: application/json https://x`)
+  assert.ok(!cookie.includes(T.apiVal), cookie)
+  assert.ok(cookie.includes('-H Accept: application/json'), cookie)
+})
+
+// A secret that straddles the 8 KB redaction cap must still be masked: the window runs past the
+// cap and the output is clipped afterwards, so no prefix of the token is shown.
+check('secret straddling the redaction cap is masked, not cut', () => {
+  const token = 'zq8'.repeat(11) // 33 opaque characters, no known key prefix
+  const big = `echo ${'x'.repeat(8183)} ${token} tail`
+  assert.ok(big.indexOf(token) < 8192 && big.indexOf(token) + token.length > 8192, 'token does not straddle the cap')
+  const out = api.redactSecrets(big)
+  assert.ok(!out.includes('zq8'), `token prefix leaked at the cap: ${out.slice(-40)}`)
+  assert.ok(out.length <= 8194, `length ${out.length}`)
+})
+
+check('timer formats seconds, minutes and hours', () => {
+  assert.equal(api.secondsText(0), '0s')
+  assert.equal(api.secondsText(59), '59s')
+  assert.equal(api.secondsText(60), '1m 00s')
+  assert.equal(api.secondsText(3599), '59m 59s')
+  assert.equal(api.secondsText(3600), '1h 00m')
+  assert.equal(api.secondsText(3900), '1h 05m')
 })
 
 // ── Things that must NOT be over-redacted ──────────────────────────────────────────────────

@@ -41,6 +41,12 @@ Or install the package with Hermes: `hermes plugins install https://github.com/J
 profile). The folder name must be `now-running`, which is the plugin id. No build step and no
 dependencies: a single ESM file that imports only `@hermes/plugin-sdk` and `react/jsx-runtime`.
 
+Desktop-only package: `hermes plugins install` also puts a copy under
+`<hermes home>/plugins/now-running/` for the backend loader. Because the package has no agent
+half (no `__init__.py`), the agent logs `Failed to load plugin 'now-running': No __init__.py …`
+when it rescans plugins. That is harmless — the desktop app loads `desktop-plugins/now-running/plugin.js`
+— and the backend copy can be deleted to silence it.
+
 The app watches that directory. A new folder loads within about 30 seconds; after a manual
 edit the file hot-reloads. To load at once use **Reload desktop plugins** from the command
 palette (Ctrl/Cmd+K).
@@ -72,7 +78,8 @@ Short labels (`python`, `read`, `write`, `search`, `skill`, `web`, `vision`, `sc
 chip inside its fixed width so the neighbouring status-bar items never move as the text and
 seconds change. The timer sits in its own right-hand column.
 
-The tooltip lists every running tool with the command up to 300 characters.
+The tooltip lists the focused chat's running tools: the full `terminal` command up to 300
+characters, and the chip label for every other tool.
 
 ## Secret safety
 
@@ -89,19 +96,21 @@ plugin never prints a raw argument:
   `redis-cli -a`; credential flags with a space or `=` (`--password x`, `--password="x y"`);
   `user:password@host`; and any 32+ character opaque token (letters, digits, any mix — this
   includes 40-character git SHAs). `Authorization` / `Proxy-Authorization` / `Cookie` /
-  `Set-Cookie` / `x-api-key` headers are masked as a whole header, in all three shell forms
-  (`-H 'Authorization: …'`, `-H "Authorization: …"` with `\"` escapes, and a bare or JSON-keyed
-  header), so a quoted multi-part value such as `Digest username="u", response="…"` or
-  `Token "…"` cannot leak and a following `-H 'Accept: …'` is not eaten. The masked form is
-  `***`. Redaction
-  runs before clipping, and input beyond 8 KB is cut before any regex runs (nothing past that is
-  ever shown).
+  `Set-Cookie` / `x-api-key` headers are masked as a whole header in three forms: a shell single-quoted string, a shell
+  double-quoted string (with `\"` escapes), and a bare or JSON-keyed header. In the bare form the
+  value runs to the end of the header (the next `-H` / `--header`, or the end of the line) and
+  consumes quoted segments whole, so a quoted multi-part value such as `Digest username="u",
+  response="…"` or `Token "…"` cannot leak, and a following `-H 'Accept: …'` is kept. The masked
+  form is `***`. Redaction runs before clipping. Only a bounded window is scanned, so a huge heredoc cannot
+  stall the renderer: the window runs 256 characters past the 8 KB cap and the result is clipped
+  afterwards, so a token that straddles the cap is masked rather than cut. Nothing past the cap is
+  ever shown.
 - `args_text` (the verbose full-argument JSON) is never used as a label, and file contents are
   never read: `write_file` shows only the file name. A tool with unknown arguments shows its name
   unless the gateway's own redacted `context` preview exists.
 - Over-redaction is deliberate: a short ordinary command can lose a token that looked like a
   credential. A very unusual secret shape can still evade the patterns, so the design goal is
-  that ordinary credentials never reach the chip, and `tests/plugin.test.mjs` pins 40 secret
+  that ordinary credentials never reach the chip, and `tests/plugin.test.mjs` pins 49 secret
   shapes plus the no-over-redaction cases.
 
 The repository is guarded in three places so a secret never reaches git history:

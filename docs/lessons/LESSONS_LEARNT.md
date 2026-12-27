@@ -76,7 +76,7 @@ working directory for the next command is not the action: drop it when another s
 
 ## 10. Keep the timer accurate without re-rendering constantly (verified 2026-12-26)
 
-Store `startedAt` per tool, tick a plugin-local `$now` atom with `ctx.setInterval(…, 500)`
+Store `startedAt` per tool, tick a plugin-local `$now` atom with `ctx.setInterval(…, 1000)`
 only while something runs, and let the chip read both with `useValue`. `ctx.setInterval` is
 disposed with the plugin, so a hot reload cannot leak timers.
 
@@ -122,3 +122,22 @@ is generated — add no allowlist `extra` for this repo; every tracked file must
 - NB3 (`google/gemini-nano-banana-3` via `https://openrouter.ai/api/v1/images`) accepts
   aspect ratios 1:1, 16:9, 21:9, 4:1, 8:1 … but not 2:1; a 16:9 banner is the closest wide render.
   A square 1:1 render makes a good README/app icon. Save the raw reply as the asset (no post-edit).
+
+## 15. A regex that stops at the first quote leaves a bare header value half masked (verified 2026-12-27)
+
+A header value the shell did not quote (`-H Authorization: Digest username="u", response="…"`,
+`Authorization: Token "…"`) was matched by a fallback ending in `[^\r\n"']+`, which stopped at
+the first inner quote and printed the rest of the value — while the README and the catalog entry
+claimed the whole header was masked. The shell-quoted forms passed and the bare form of the same
+shape did not: test every form of a claim, not just one. Fix: a `BARE_HEADER_VALUE` pattern that
+consumes quoted segments whole and stops at the next `-H` / `--header` or the end of the line.
+A masked value is `***`; the fallback must skip it (`(?!\s*\*\*\*)`, with the `\s*` inside the
+lookahead, or `\s*` backtracks past a bare lookahead and the rule re-matches its own mask and
+eats the following header).
+
+## 16. Clip after redaction, and look past the cap (verified 2026-12-27)
+
+Slicing the input to 8 KB before the regexes cuts a token that straddles the cap: the 32+ opaque
+token rule also needs a trailing `\b`, which a cut string does not have, so the prefix was shown
+unmasked. Scan `slice(0, cap + 256) + ' '` (the space supplies the `\b` at the cut), redact, then
+slice to the cap and append `…`. The output stays byte-bounded and no prefix leaks.

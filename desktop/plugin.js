@@ -53,8 +53,12 @@ function secondsText(seconds) {
   if (seconds < 60) {
     return `${seconds}s`
   }
-  const m = Math.floor(seconds / 60)
+  const h = Math.floor(seconds / 3600)
+  const m = Math.floor((seconds % 3600) / 60)
   const s = seconds % 60
+  if (h > 0) {
+    return `${h}h ${String(m).padStart(2, '0')}m`
+  }
   return `${m}m ${String(s).padStart(2, '0')}s`
 }
 
@@ -70,6 +74,16 @@ function oneLine(value) {
 // pasted into a command. Redact BEFORE anything is stored or clipped, so neither the chip nor
 // its tooltip can print a secret. Over-redaction is acceptable here; a leak is not.
 const MAX_REDACT_CHARS = 8192
+// Extra characters read past the cap so a token that straddles the cap is seen whole and
+// masked before the text is clipped; a sentinel space after the window keeps the trailing
+// `\b` of the opaque-token rule matching when a token is cut by the window.
+const REDACT_LOOKAHEAD = 256
+
+// Value of a header that is not shell-quoted (`-H Authorization: Digest username="u", …`).
+// Quoted segments are consumed whole so an inner quote cannot end the match early, and the
+// value stops at the next header flag (`-H`, `--header`) or the end of the line.
+const BARE_HEADER_VALUE =
+  '(?:(?:"(?:[^"\\\\]|\\\\.)*"|\'(?:[^\'\\\\]|\\\\.)*\'|(?!\\s(?:-H\\b|--header\\b))[^"\\r\\n]))+'
 
 const REDACTIONS = [
   // Header values whose text can itself contain quotes (RFC 7616 Digest params, `Token "x y"`), in
@@ -78,19 +92,28 @@ const REDACTIONS = [
   [/'(authorization|proxy-authorization)(\s*[:=]\s*)[^']*'/gi, "'$1$2***'"],
   [/"(authorization|proxy-authorization)(\s*[:=]\s*)(?:\\.|[^"\\])*"/gi, '"$1$2***"'],
   [
-    /\b(authorization|proxy-authorization)(["']?\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\r\n"']+)/gi,
+    new RegExp(
+      `\\b(authorization|proxy-authorization)(["']?\\s*[:=]\\s*)(?!\\s*\\*\\*\\*)(?:"(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|${BARE_HEADER_VALUE})`,
+      'gi'
+    ),
     '$1$2***'
   ],
   // Cookie headers: the whole cookie string, same three forms
   [/'(cookie|set-cookie)(\s*[:=]\s*)[^']*'/gi, "'$1$2***'"],
   [/"(cookie|set-cookie)(\s*[:=]\s*)(?:\\.|[^"\\])*"/gi, '"$1$2***"'],
   [
-    /\b(cookie|set-cookie)(["']?\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\r\n"']+)/gi,
+    new RegExp(
+      `\\b(cookie|set-cookie)(["']?\\s*[:=]\\s*)(?!\\s*\\*\\*\\*)(?:"(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|${BARE_HEADER_VALUE})`,
+      'gi'
+    ),
     '$1$2***'
   ],
   // Other auth headers (a single token value, quoted or bare)
   [
-    /\b(x-api-key|x-auth-token)(["']?\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\r\n"']+)/gi,
+    new RegExp(
+      `\\b(x-api-key|x-auth-token)(["']?\\s*[:=]\\s*)(?!\\s*\\*\\*\\*)(?:"(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|${BARE_HEADER_VALUE})`,
+      'gi'
+    ),
     '$1$2***'
   ],
   // scheme-prefixed tokens anywhere: Bearer/Basic <token>
@@ -134,15 +157,18 @@ const REDACTIONS = [
   [/\b[A-Za-z0-9+/=_-]{32,}\b/g, '***']
 ]
 
-/** Mask credential-shaped text. The input is capped first so a huge heredoc cannot stall the
- *  renderer; a secret past the cap is never shown because nothing past the cap is ever shown. */
+/** Mask credential-shaped text. Only a bounded window is scanned so a huge heredoc cannot stall
+ *  the renderer; the window runs REDACT_LOOKAHEAD past the cap and ends with a sentinel space, so
+ *  a token cut by the cap is still matched (including the trailing `\b`) and masked rather than
+ *  shown as its own prefix. Nothing past the cap is ever returned. */
 function redactSecrets(value) {
   const raw = String(value ?? '')
-  let text = raw.length > MAX_REDACT_CHARS ? `${raw.slice(0, MAX_REDACT_CHARS)}…` : raw
+  const capped = raw.length > MAX_REDACT_CHARS
+  let text = capped ? `${raw.slice(0, MAX_REDACT_CHARS + REDACT_LOOKAHEAD)} ` : raw
   for (const [pattern, replacement] of REDACTIONS) {
     text = text.replace(pattern, replacement)
   }
-  return text
+  return capped ? `${text.slice(0, MAX_REDACT_CHARS)}…` : text
 }
 
 function clip(text, limit) {
