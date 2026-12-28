@@ -141,3 +141,15 @@ Slicing the input to 8 KB before the regexes cuts a token that straddles the cap
 token rule also needs a trailing `\b`, which a cut string does not have, so the prefix was shown
 unmasked. Scan `slice(0, cap + 256) + ' '` (the space supplies the `\b` at the cut), redact, then
 slice to the cap and append `…`. The output stays byte-bounded and no prefix leaks.
+
+## 17. Redact the full argument BEFORE any rule clips, shortens or extracts (review, 2026-12-28)
+
+Rules ran on the raw argument and `previewOf` redacted the rule's output, so every clip ran first:
+`search_files` clipped the pattern at 26 chars, `web_search` the query at 44, `computer_use` code
+at 30, the nested `tool_call` detail at 30, and the code-label search/web labels at 30/34. A
+40-character key placed past the clip boundary left its first characters on the chip
+(`search_files: aaaa… Q7zp… in tmp`), because a cut token fails the trailing `\b` of the 32+
+opaque-token rule; `search_files` also stripped `\b` escapes from the pattern before redaction,
+which reassembled the token after the clip. Fix: `redactArgs()` recursively masks every string in
+`args` at the top of `previewOf`, and the `context` / `preview` fallbacks are redacted before
+`oneLine()` collapses them. Keep the final `redactSecrets(candidate)` as a second pass.

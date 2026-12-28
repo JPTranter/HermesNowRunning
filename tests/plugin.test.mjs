@@ -171,6 +171,43 @@ check('timer formats seconds, minutes and hours', () => {
   assert.equal(api.secondsText(3900), '1h 05m')
 })
 
+// Redaction must run on the full argument BEFORE a rule clips, extracts or shortens it: clipping
+// first cuts a token at the clip boundary and the cut fragment escapes the patterns.
+check('preview rules never clip a raw argument before redaction', () => {
+  const s = 'Q7zp2w9xk4mn6vt8Rb3yU5i1O0aS2dF4' // 33 unique opaque characters
+  const auth = `curl -H Authorization: Bearer ${s} https://x`
+  const leaks = [
+    ['search_files clip', { name: 'search_files', args: { pattern: 'a'.repeat(20) + ' ' + s, path: '/tmp' } }],
+    ['search_files escaped', { name: 'search_files', args: { pattern: '\\b' + s + '\\b' } }],
+    ['web_search clip', { name: 'web_search', args: { query: 'b'.repeat(40) + ' ' + s } }],
+    ['delegate_task clip', { name: 'delegate_task', args: { goal: 'c'.repeat(36) + ' ' + s } }],
+    ['session_search clip', { name: 'session_search', args: { query: 'd'.repeat(36) + ' ' + s } }],
+    ['clarify clip', { name: 'clarify', args: { questions: [{ question: 'e'.repeat(40) + ' ' + s }] } }],
+    ['clarify string questions', { name: 'clarify', args: { questions: `[{'question': '${'k'.repeat(40)} ${s}'}]` } }],
+    ['computer_use clip', { name: 'computer_use', args: { action: 'program', code: 'f'.repeat(26) + ' ' + s } }],
+    ['nested tool_call array', { name: 'tool_call', args: { calls: [{ name: 'terminal', arguments: { command: auth } }] } }],
+    ['nested tool_call search', { name: 'tool_call', args: { calls: [{ name: 'search_files', arguments: { pattern: 'g'.repeat(24) + ' ' + s } }] } }],
+    ['nested tool_call repr', { name: 'tool_call', args: { calls: `[{'name': 'terminal', 'arguments': {'command': '${auth}'}}]` } }],
+    ['nested tool_call goal', { name: 'tool_call', args: { calls: `[{'name': 'delegate_task', 'arguments': {'goal': '${'m'.repeat(24)} ${s}'}}]` } }],
+    ['execute_code web_search', { name: 'execute_code', args: { code: `web_search(query="${'h'.repeat(30)} ${s}")\n` } }],
+    ['execute_code search_files', { name: 'browser_exec', args: { code: `search_files(pattern="${'i'.repeat(20)} ${s}")\n` } }],
+    ['execute_code terminal', { name: 'execute_code', args: { code: `terminal(command='${auth}')\n` } }],
+    ['web_extract bad url', { name: 'web_extract', args: { urls: ['not a url ' + 'j'.repeat(22) + s] } }],
+    ['context preview', { name: 'unknown_tool', args: {}, context: 'API key: ' + s }]
+  ]
+  for (const [name, payload] of leaks) {
+    const out = api.previewOf(payload)
+    // No 2-character piece of the secret may survive: a clip that cuts the token leaves its head
+    // or tail behind, and a 3-character fragment is already a leak.
+    for (let i = 0; i + 2 <= s.length; i += 1) {
+      assert.ok(!out.includes(s.slice(i, i + 2)), `${name} leaked "${s.slice(i, i + 2)}": ${out}`)
+    }
+  }
+  // The nested shapes still name the inner action and keep a usable label.
+  assert.equal(api.previewOf({ name: 'tool_call', args: { calls: [{ name: 'terminal', arguments: { command: auth } }] } }), 'terminal: curl -H Authorization: ***')
+  assert.ok(api.previewOf({ name: 'search_files', args: { pattern: 'a'.repeat(20) + ' ' + s, path: '/tmp' } }).endsWith('*** in tmp'))
+})
+
 // ── Things that must NOT be over-redacted ──────────────────────────────────────────────────
 check('keeps ordinary commands', () => {
   assert.equal(terminal('ls -la /home/<user>'), 'ls -la <user>')

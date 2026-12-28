@@ -88,6 +88,12 @@ header, `export OPENROUTER_API_KEY=…`, `--password …`, a token pasted into a
 plugin never prints a raw argument:
 
 - Every label and the tooltip pass through `redactSecrets()` before they are stored or clipped.
+- Argument values are redacted in full **before** any label rule extracts, shortens or clips them,
+  and the gateway `context` / `preview` strings are redacted before they are collapsed to one
+  line. A rule that clips first would cut a token at the clip boundary, and a cut token no
+  longer matches the 32+ character rule, so its prefix would be shown. This covers terminal
+  commands, search patterns and queries, code labels (`execute_code` / `browser_exec`),
+  `computer_use` code, nested `tool_call` arguments and URL fallbacks.
   It masks Bearer/Basic values; `sk-…` / `sk_live_…` / `pk_test_…` / `rk_live_…`;
   `ghp_…` / `github_pat_…` / `xox…` / `AKIA…` / `ASIA…` / `AIza…` / `nvapi-…` / `hf_…` /
   `glpat-…` / JWT; `key=value` and `key: value` pairs whose key names a credential (quoted
@@ -111,7 +117,7 @@ plugin never prints a raw argument:
 - Over-redaction is deliberate: a short ordinary command can lose a token that looked like a
   credential. A very unusual secret shape can still evade the patterns, so the design goal is
   that ordinary credentials never reach the chip, and `tests/plugin.test.mjs` pins 49 secret
-  shapes plus the no-over-redaction cases.
+  shapes (68 checks) plus the no-over-redaction cases.
 
 The repository is guarded in three places so a secret never reaches git history:
 

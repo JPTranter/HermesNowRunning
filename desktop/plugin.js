@@ -171,6 +171,26 @@ function redactSecrets(value) {
   return capped ? `${text.slice(0, MAX_REDACT_CHARS)}…` : text
 }
 
+/** Redact every string in an argument value (objects and arrays recursed) BEFORE any rule
+ *  parses, extracts, shortens or clips it: clipping a raw value first cuts a token at the clip
+ *  boundary, and the cut runs fail the redaction patterns, so the fragment would be shown. */
+function redactArgs(value) {
+  if (typeof value === 'string') {
+    return redactSecrets(value)
+  }
+  if (Array.isArray(value)) {
+    return value.map(redactArgs)
+  }
+  if (value && typeof value === 'object') {
+    const out = {}
+    for (const [key, item] of Object.entries(value)) {
+      out[key] = redactArgs(item)
+    }
+    return out
+  }
+  return value
+}
+
 function clip(text, limit) {
   const s = String(text ?? '')
   return s.length > limit ? `${s.slice(0, limit - 1)}…` : s
@@ -446,7 +466,9 @@ function previewOf(payload) {
     return ''
   }
   const name = payload.name || ''
-  const args = payload.args && typeof payload.args === 'object' ? payload.args : {}
+  // Mask the full argument values first; every rule below extracts, shortens and clips from the
+  // redacted copies, so no rule can clip across a token and show its prefix.
+  const args = redactArgs(payload.args && typeof payload.args === 'object' ? payload.args : {})
   let candidate = ''
   const rule = Object.hasOwn(RULES, name) ? RULES[name] : null
   if (rule) {
@@ -457,10 +479,10 @@ function previewOf(payload) {
     }
   }
   if (!candidate && typeof payload.context === 'string' && payload.context.trim()) {
-    candidate = oneLine(payload.context)
+    candidate = oneLine(redactSecrets(payload.context))
   }
   if (!candidate && typeof payload.preview === 'string' && payload.preview.trim()) {
-    candidate = oneLine(payload.preview)
+    candidate = oneLine(redactSecrets(payload.preview))
   }
   if (!candidate) {
     for (const key of PRIMARY_ARGS) {
@@ -558,7 +580,7 @@ export default {
         return
       }
       const rawCommand =
-        typeof payload.args?.command === 'string' ? clip(redactSecrets(oneLine(payload.args.command)), 500) : ''
+        typeof payload.args?.command === 'string' ? clip(oneLine(redactSecrets(payload.args.command)), 500) : ''
       const item = {
         tool_id: payload.tool_id,
         session_id: event.session_id ?? null,
